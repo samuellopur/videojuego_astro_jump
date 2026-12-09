@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>ASTRO JUMP 3 — Odisea Solar Retro</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- Reproductor principal para ./tnt.mp3 (con respaldo automático 8-bit chiptune en game.js) -->
+  <audio id="bgmAudio" src="./tnt.mp3" loop preload="auto"></audio>
+
+  <div class="arcade-shell">
+    <!-- Barra superior de utilidades rápidas (PC, Móvil y Tablet) -->
+    <header class="top-bar">
+      <div class="brand">
+        <span class="brand-badge">8-BIT</span>
+        <span class="brand-title">ASTRO JUMP 3</span>
+      </div>
+
+      <div class="hud-mini" id="topStatusBadge" aria-live="polite">
+        <span id="audioModeLabel">AUDIO: LISTO</span>
+      </div>
+
+      <div class="top-actions">
+        <button id="btnMusic" class="ui-btn" type="button" title="Activar o silenciar música (M)" aria-pressed="true">
+          🎵 <span class="btn-label">Música</span>
+        </button>
+        <button id="btnSfx" class="ui-btn" type="button" title="Activar o silenciar efectos 8-bit" aria-pressed="true">
+          🔊 <span class="btn-label">SFX</span>
+        </button>
+        <button id="btnTouchToggle" class="ui-btn" type="button" title="Mostrar/ocultar controles táctiles">
+          🎮 <span class="btn-label">Táctil</span>
+        </button>
+        <button id="btnPauseTop" class="ui-btn" type="button" title="Pausar juego (P / Esc)">
+          ⏸ <span class="btn-label">Pausa</span>
+        </button>
+        <button id="btnRestartTop" class="ui-btn ui-btn-danger" type="button" title="Reiniciar planeta (R)">
+          ↺ <span class="btn-label">Reiniciar</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Escenario principal del juego -->
+    <main class="stage-wrapper">
+      <div class="canvas-frame" id="canvasFrame">
+        <!-- Resolución interna fija 512x288 (32x18 bloques de 16px, relación 16:9 pixel-perfect) -->
+        <canvas id="gameCanvas" width="512" height="288"></canvas>
+
+        <!-- PANTALLA 1: INICIO -->
+        <section id="screen-start" class="overlay-screen active" aria-label="Pantalla de inicio">
+          <div class="panel panel-start">
+            <p class="eyebrow">ODISEA POR EL SISTEMA SOLAR</p>
+            <h1 class="pixel-title">ASTRO JUMP 3</h1>
+            <p class="subtitle">
+              Guía al deportista espacial por los <strong>8 planetas</strong>. Recolecta monedas, usa las
+              <strong>Alas Jet-Pack</strong> y la <strong>Flor de Fuego</strong>, y alcanza cada portal.
+            </p>
+
+            <div class="planet-picker-wrap">
+              <div class="picker-header">SELECCIONA PLANETA DE INICIO:</div>
+              <div id="planetGrid" class="planet-grid"></div>
+            </div>
+
+            <div class="controls-legend">
+              <div class="legend-item"><kbd>◀</kbd><kbd>▶</kbd> Mover</div>
+              <div class="legend-item"><kbd>A</kbd> Saltar</div>
+              <div class="legend-item"><kbd>S</kbd> Disparar</div>
+              <div class="legend-item"><kbd>D</kbd> Volar</div>
+              <div class="legend-item"><kbd>P</kbd> Pausa</div>
+              <div class="legend-item"><kbd>R</kbd> Reiniciar</div>
+            </div>
+
+            <div class="panel-actions">
+              <button id="btnStartMercury" class="primary-btn" type="button">
+                ▶ INICIAR EN MERCURIO
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- PANTALLA 2: PAUSA -->
+        <section id="screen-pause" class="overlay-screen" aria-label="Juego en pausa">
+          <div class="panel panel-compact">
+            <h2 class="pixel-heading">PAUSA</h2>
+            <p id="pausePlanetInfo" class="panel-sub"></p>
+            <div class="panel-stack">
+              <button id="btnResume" class="primary-btn" type="button">▶ CONTINUAR</button>
+              <button id="btnRestartPause" class="secondary-btn" type="button">↺ REINICIAR PLANETA</button>
+              <button id="btnBackToMenuPause" class="secondary-btn" type="button">🪐 SELECTOR DE PLANETAS</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- PANTALLA 3: CAMBIO DE PLANETA -->
+        <section id="screen-transition" class="overlay-screen" aria-label="Planeta completado">
+          <div class="panel panel-compact">
+            <p class="eyebrow">¡PORTAL ALCANZADO!</p>
+            <h2 id="transTitle" class="pixel-heading">PLANETA COMPLETADO</h2>
+            <div id="transStats" class="stats-box"></div>
+            <div id="nextPlanetCard" class="next-planet-card"></div>
+            <div class="panel-actions">
+              <button id="btnNextPlanet" class="primary-btn" type="button">🚀 VIAJAR AL SIGUIENTE PLANETA</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- PANTALLA 4: GAME OVER -->
+        <section id="screen-gameover" class="overlay-screen" aria-label="Fin del juego">
+          <div class="panel panel-compact panel-danger">
+            <p class="eyebrow">SIN VIDAS</p>
+            <h2 class="pixel-heading">GAME OVER</h2>
+            <div id="gameOverStats" class="stats-box"></div>
+            <div class="panel-stack">
+              <button id="btnRetryPlanet" class="primary-btn" type="button">↺ REINTENTAR PLANETA</button>
+              <button id="btnGameOverMenu" class="secondary-btn" type="button">🏠 MENÚ PRINCIPAL</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- PANTALLA 5: VICTORIA FINAL -->
+        <section id="screen-victory" class="overlay-screen" aria-label="Victoria total">
+          <div class="panel panel-compact panel-victory">
+            <p class="eyebrow">¡MISIÓN CUMPLIDA!</p>
+            <h2 class="pixel-heading">¡SISTEMA SOLAR CONQUISTADO!</h2>
+            <p class="subtitle">
+              El deportista espacial completó los 8 planetas desde Mercurio hasta Neptuno.
+            </p>
+            <div id="victoryStats" class="stats-box"></div>
+            <div class="panel-stack">
+              <button id="btnPlayAgain" class="primary-btn" type="button">🏆 JUGAR DE NUEVO</button>
+              <button id="btnVictoryMenu" class="secondary-btn" type="button">🪐 MENÚ PRINCIPAL</button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <!-- Controles táctiles en pantalla para Móviles y Tablets -->
+    <nav id="touch-controls" class="touch-controls" aria-label="Controles táctiles">
+      <div class="touch-group touch-dpad">
+        <button class="touch-btn dir-btn" data-action="left" type="button" aria-label="Mover a la izquierda">
+          ◀
+        </button>
+        <button class="touch-btn dir-btn" data-action="right" type="button" aria-label="Mover a la derecha">
+          ▶
+        </button>
+      </div>
+
+      <div class="touch-group touch-actions">
+        <button class="touch-btn act-btn act-shoot" data-action="shoot" type="button" aria-label="Disparar (S)">
+          <span class="key-cap">S</span>
+          <span class="key-sub">FUEGO</span>
+        </button>
+        <button class="touch-btn act-btn act-fly" data-action="fly" type="button" aria-label="Volar (D)">
+          <span class="key-cap">D</span>
+          <span class="key-sub">VOLAR</span>
+        </button>
+        <button class="touch-btn act-btn act-jump" data-action="jump" type="button" aria-label="Saltar (A)">
+          <span class="key-cap">A</span>
+          <span class="key-sub">SALTAR</span>
+        </button>
+      </div>
+    </nav>
+  </div>
+
+  <script src="game.js"></script>
+</body>
+</html>
