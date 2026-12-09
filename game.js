@@ -19,8 +19,8 @@
   const BASE_GRAVITY = 560;
   const MAX_FALL_SPEED = 320;
   const PLAYER_RUN_SPEED = 136;
-  const PLAYER_ACCEL = 820;
-  const PLAYER_AIR_ACCEL = 580;
+  const PLAYER_ACCEL = 860;
+  const PLAYER_AIR_ACCEL = 740;
   const PLAYER_JUMP_VEL = -256;
   const FLY_THRUST_ACCEL = -860;
   const FLY_MAX_RISE = -152;
@@ -1218,7 +1218,7 @@
 
   const audio = new AudioManager(document.getElementById("bgmAudio"), ui.audioModeLabel);
 
-  // Estado unificado de acciones de control
+  // Estado unificado de acciones de control (multi-fuente: teclado, táctil y puntero)
   const input = {
     left: false,
     right: false,
@@ -1229,29 +1229,89 @@
     shootPressed: false // Flanco de subida para disparo
   };
 
-  const activePointers = new Map(); // pointerId -> action
+  const actionSources = {
+    left: new Set(),
+    right: new Set(),
+    jump: new Set(),
+    shoot: new Set(),
+    fly: new Set()
+  };
 
-  function setActionState(action, isDown) {
+  const touchButtons = Array.from(document.querySelectorAll(".touch-btn"));
+  const touchDeck = document.getElementById("touch-controls");
+
+  function syncActionFromSources(action) {
+    const isDown = actionSources[action].size > 0;
     if (isDown && !input[action]) {
       if (action === "jump") input.jumpPressed = true;
       if (action === "shoot") input.shootPressed = true;
     }
     input[action] = isDown;
+
+    // Sincronizar estado visual de los botones táctiles
+    for (const btn of touchButtons) {
+      if (btn.dataset.action === action) {
+        btn.classList.toggle("pressed", isDown);
+      }
+    }
+  }
+
+  function addActionSource(action, sourceId) {
+    if (!actionSources[action]) return;
+    if (!actionSources[action].has(sourceId)) {
+      actionSources[action].add(sourceId);
+      syncActionFromSources(action);
+    }
+  }
+
+  function removeActionSource(action, sourceId) {
+    if (!actionSources[action]) return;
+    if (actionSources[action].delete(sourceId)) {
+      syncActionFromSources(action);
+    }
+  }
+
+  function removeSourceEverywhere(sourceId) {
+    for (const action of Object.keys(actionSources)) {
+      if (actionSources[action].delete(sourceId)) {
+        syncActionFromSources(action);
+      }
+    }
   }
 
   function clearInputs() {
-    input.left = false;
-    input.right = false;
-    input.jump = false;
-    input.shoot = false;
-    input.fly = false;
+    for (const action of Object.keys(actionSources)) {
+      actionSources[action].clear();
+      input[action] = false;
+    }
     input.jumpPressed = false;
     input.shootPressed = false;
-    activePointers.clear();
-    document.querySelectorAll(".touch-btn.pressed").forEach((el) => el.classList.remove("pressed"));
+    touchButtons.forEach((el) => el.classList.remove("pressed"));
   }
 
-  // Controles de Teclado (PC)
+  function blurActiveButton() {
+    if (document.activeElement && document.activeElement.tagName === "BUTTON") {
+      document.activeElement.blur();
+    }
+  }
+
+  // Controles de Teclado (PC) — soporta mantener flechas y saltar con A, Flecha Arriba o Espacio
+  function resolveKeyboardActions(e) {
+    const key = e.key.toLowerCase();
+    const code = e.code;
+    const actions = [];
+
+    if (e.key === "ArrowLeft" || code === "ArrowLeft") actions.push("left");
+    if (e.key === "ArrowRight" || code === "ArrowRight") actions.push("right");
+    if (key === "a" || code === "KeyA" || e.key === "ArrowUp" || code === "ArrowUp" || e.key === " " || code === "Space") {
+      actions.push("jump");
+    }
+    if (key === "s" || code === "KeyS") actions.push("shoot");
+    if (key === "d" || code === "KeyD") actions.push("fly");
+
+    return actions;
+  }
+
   window.addEventListener("keydown", (e) => {
     audio.unlock();
     const key = e.key.toLowerCase();
@@ -1260,11 +1320,13 @@
       e.preventDefault();
     }
 
-    if (e.key === "ArrowLeft") setActionState("left", true);
-    if (e.key === "ArrowRight") setActionState("right", true);
-    if (key === "a") setActionState("jump", true);
-    if (key === "s") setActionState("shoot", true);
-    if (key === "d") setActionState("fly", true);
+    if (game.state === STATE.PLAYING) {
+      blurActiveButton();
+      const sourceId = `kb:${e.code || key}`;
+      for (const action of resolveKeyboardActions(e)) {
+        addActionSource(action, sourceId);
+      }
+    }
 
     if (!e.repeat) {
       if (key === "p" || e.key === "Escape") {
@@ -1284,63 +1346,77 @@
 
   window.addEventListener("keyup", (e) => {
     const key = e.key.toLowerCase();
-    if (e.key === "ArrowLeft") setActionState("left", false);
-    if (e.key === "ArrowRight") setActionState("right", false);
-    if (key === "a") setActionState("jump", false);
-    if (key === "s") setActionState("shoot", false);
-    if (key === "d") setActionState("fly", false);
+    const sourceId = `kb:${e.code || key}`;
+    removeSourceEverywhere(sourceId);
   });
 
   window.addEventListener("blur", clearInputs);
 
-  // Controles Táctiles Multitoque con Pointer Events (Celular y Tablet)
-  const touchButtons = document.querySelectorAll(".touch-btn");
+  // Controles Táctiles Multitoque (Celular y Tablet): permite mantener flecha y saltar a la vez
+  function syncTouchesFromEvent(e) {
+    const activeTouchIds = new Set();
 
-  function releasePointer(pointerId) {
-    const entry = activePointers.get(pointerId);
-    if (!entry) return;
-    activePointers.delete(pointerId);
-    entry.el.classList.remove("pressed");
+    for (let i = 0; i < e.touches.length; i++) {
+      const t = e.touches[i];
+      const sourceId = `touch:${t.identifier}`;
+      activeTouchIds.add(sourceId);
 
-    // Verificamos si otro dedo sigue presionando la misma acción
-    let stillHeld = false;
-    for (const item of activePointers.values()) {
-      if (item.action === entry.action) {
-        stillHeld = true;
-        break;
+      const el = document.elementFromPoint(t.clientX, t.clientY);
+      const btn = el ? el.closest(".touch-btn") : null;
+      const targetAction = btn ? btn.dataset.action : null;
+
+      for (const action of Object.keys(actionSources)) {
+        if (action === targetAction) {
+          addActionSource(action, sourceId);
+        } else {
+          removeActionSource(action, sourceId);
+        }
       }
     }
-    if (!stillHeld) {
-      setActionState(entry.action, false);
+
+    // Limpiar cualquier dedo que ya no esté en pantalla
+    for (const action of Object.keys(actionSources)) {
+      for (const id of Array.from(actionSources[action])) {
+        if (id.startsWith("touch:") && !activeTouchIds.has(id)) {
+          removeActionSource(action, id);
+        }
+      }
     }
   }
 
+  if (touchDeck) {
+    const handleTouch = (e) => {
+      e.preventDefault();
+      audio.unlock();
+      blurActiveButton();
+      syncTouchesFromEvent(e);
+    };
+    touchDeck.addEventListener("touchstart", handleTouch, { passive: false });
+    touchDeck.addEventListener("touchmove", handleTouch, { passive: false });
+    touchDeck.addEventListener("touchend", handleTouch, { passive: false });
+    touchDeck.addEventListener("touchcancel", handleTouch, { passive: false });
+    touchDeck.addEventListener("contextmenu", (e) => e.preventDefault());
+  }
+
+  // Soporte de ratón/lápiz sobre botones táctiles en PC sin conflictos con TouchEvents
   touchButtons.forEach((btn) => {
     const action = btn.dataset.action;
 
     btn.addEventListener("pointerdown", (e) => {
+      if (e.pointerType === "touch") return; // Manejado por TouchEvents multitoque arriba
       e.preventDefault();
       audio.unlock();
-      if (btn.setPointerCapture) {
-        try {
-          btn.setPointerCapture(e.pointerId);
-        } catch (_) {}
-      }
-      activePointers.set(e.pointerId, { action, el: btn });
-      btn.classList.add("pressed");
-      setActionState(action, true);
-    }, { passive: false });
-
-    const onEnd = (e) => {
-      e.preventDefault();
-      releasePointer(e.pointerId);
-    };
-
-    btn.addEventListener("pointerup", onEnd, { passive: false });
-    btn.addEventListener("pointercancel", onEnd, { passive: false });
-    btn.addEventListener("lostpointercapture", onEnd, { passive: false });
-    btn.addEventListener("contextmenu", (e) => e.preventDefault());
+      blurActiveButton();
+      addActionSource(action, `ptr:${e.pointerId}`);
+    });
   });
+
+  const endPointer = (e) => {
+    if (e.pointerType === "touch") return;
+    removeSourceEverywhere(`ptr:${e.pointerId}`);
+  };
+  window.addEventListener("pointerup", endPointer);
+  window.addEventListener("pointercancel", endPointer);
 
   // --------------------------------------------------------------------------
   // 7. CLASE PRINCIPAL DEL JUEGO (MUNDO, ENTIDADES, FÍSICA Y RENDERIZADO)
@@ -1679,13 +1755,13 @@
       if (this.flySoundCooldown > 0) this.flySoundCooldown -= dt;
 
       if (input.jumpPressed) {
-        pl.jumpBuffer = 0.12;
+        pl.jumpBuffer = 0.14;
       } else if (pl.jumpBuffer > 0) {
         pl.jumpBuffer = Math.max(0, pl.jumpBuffer - dt);
       }
 
       if (pl.onGround) {
-        pl.coyoteTimer = 0.10;
+        pl.coyoteTimer = 0.12;
         // Recargar medidor de vuelo rápidamente al tocar suelo
         if (pl.hasWings && pl.flyFuel < 100) {
           pl.flyFuel = Math.min(100, pl.flyFuel + 58 * dt);
